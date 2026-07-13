@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.DS_Store
+.env
+.env.*
+runs/
+videos/
+keyframes/
+generated_images/
+submission-preview.json
+video_generation_result.json

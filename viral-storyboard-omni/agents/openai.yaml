@@ -1,0 +1,4 @@
+interface:
+  display_name: "Viral Storyboard Omni"
+  short_description: "Turn viral reference videos into 10-second Omni clips"
+  default_prompt: "Use $viral-storyboard-omni to turn this reference video into a six-panel storyboard and a 10-second Omni Flash video."
