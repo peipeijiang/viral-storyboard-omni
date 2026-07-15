@@ -4,9 +4,11 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -99,6 +101,67 @@ def upload_litterbox(path: Path) -> str:
         if result.returncode == 0 and url.startswith("https://"):
             return url
         errors.append(result.stderr.strip() or result.stdout.strip())
+
+    # Litterbox intermittently returns HTTP 500 for otherwise valid PNG files.
+    # Preserve the original storyboard locally, but upload a high-quality JPEG
+    # derivative when that happens so the three-reference contract stays intact.
+    if path.suffix.lower() == ".png" and shutil.which("ffmpeg"):
+        temporary_name = ""
+        try:
+            with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as temporary:
+                temporary_name = temporary.name
+            conversion = subprocess.run(
+                [
+                    "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                    "-i", str(path), "-frames:v", "1", "-q:v", "2", temporary_name,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=180,
+            )
+            if conversion.returncode == 0:
+                fallback = [
+                    "curl", "-fsS", "--http1.1", "-F", "reqtype=fileupload", "-F", "time=1h",
+                    "-F", f"fileToUpload=@{temporary_name}",
+                    "https://litterbox.catbox.moe/resources/internals/api.php",
+                ]
+                result = subprocess.run(fallback, capture_output=True, text=True, timeout=180)
+                url = result.stdout.strip()
+                if result.returncode == 0 and url.startswith("https://"):
+                    return url
+                errors.append(result.stderr.strip() or result.stdout.strip())
+            else:
+                errors.append(conversion.stderr.strip() or "PNG-to-JPEG fallback conversion failed")
+        finally:
+            if temporary_name:
+                Path(temporary_name).unlink(missing_ok=True)
+
+    # Keep a second public-by-link upload service as a last-resort transport.
+    # Catbox occasionally returns sustained 5xx responses for every file in a
+    # batch; tmpfiles.org returns a landing URL whose /dl/ form is the raw file.
+    fallback = subprocess.run(
+        ["curl", "-fsS", "-F", f"file=@{path}", "https://tmpfiles.org/api/v1/upload"],
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    if fallback.returncode == 0:
+        try:
+            payload = json.loads(fallback.stdout)
+            landing_url = payload["data"]["url"]
+            if landing_url.startswith("https://tmpfiles.org/"):
+                landing = subprocess.run(
+                    ["curl", "-fsSL", landing_url],
+                    capture_output=True,
+                    text=True,
+                    timeout=180,
+                )
+                match = re.search(r'href="(https://tmpfiles\.org/dl/[^"]+)"', landing.stdout)
+                if landing.returncode == 0 and match:
+                    return match.group(1)
+        except (KeyError, TypeError, json.JSONDecodeError):
+            pass
+    errors.append(fallback.stderr.strip() or fallback.stdout.strip())
     raise RuntimeError("Reference upload failed: " + " | ".join(errors))
 
 
@@ -144,14 +207,22 @@ def main() -> None:
     run_dir = args.run_dir.expanduser().resolve()
     load_env_file(args.env_file.expanduser().resolve() if args.env_file else None)
     package = load_json(run_dir / "ugc_prompts.json")
+    if package.get("schema_version") != 2:
+        raise SystemExit("Package must use viral-storyboard-omni schema_version 2")
     if package.get("model") != MODEL or package.get("aspect_ratio") != ASPECT_RATIO or package.get("duration_seconds") != 10:
         raise SystemExit("Package must target omni_flash-10s, 9:16, and exactly 10 seconds")
     variants = package.get("variants") or []
     if len(variants) != 1:
         raise SystemExit("This skill submits exactly one variant per run")
     variant = variants[0]
-    references = [run_dir / "generated_images" / "variant-01.png"]
-    references.extend(run_dir / raw for raw in variant.get("reference_images") or [])
+    reference_manifest = load_json(run_dir / str(variant.get("reference_manifest") or "reference-manifest.json"))
+    if reference_manifest.get("source_frames_submitted") is not False:
+        raise SystemExit("Reference manifest must explicitly prohibit source-frame submission")
+    reference_items = reference_manifest.get("references") or []
+    roles = [str(item.get("role") or "") for item in reference_items if isinstance(item, dict)]
+    if roles != ["storyboard", "hook", "payoff"]:
+        raise SystemExit("Reference manifest roles must be storyboard, hook, payoff")
+    references = [run_dir / str(item.get("path") or "") for item in reference_items]
     if len(references) != 3:
         raise SystemExit("Expected exactly three references: storyboard, hook, payoff")
     missing = [str(path) for path in references if not path.exists()]
@@ -176,6 +247,7 @@ def main() -> None:
     if not api_key:
         raise SystemExit("Missing LK888_API_KEY")
     state_path = run_dir / "videos" / "video_generation_result.json"
+    project_state_path = run_dir / "project-state.json"
     current_balance = balance_value(api_request(api_key, "GET", "/v1/skills/balance", args.base_url))
     if args.resume_task:
         task_id = args.resume_task.strip()
@@ -222,6 +294,10 @@ def main() -> None:
             "create_response": create_response,
             "status": "submitted",
         }
+        if project_state_path.exists():
+            project_state = load_json(project_state_path)
+            project_state.update({"stage": "submitted", "latest_task_id": task_id, "next_action": "poll provider task"})
+            write_json(project_state_path, project_state)
         print(f"[create] task={task_id}", flush=True)
     write_json(state_path, state)
 
@@ -253,6 +329,10 @@ def main() -> None:
                     "provider_error": status.get("error"),
                 })
                 write_json(state_path, state)
+                if project_state_path.exists():
+                    project_state = load_json(project_state_path)
+                    project_state.update({"stage": "generation_failed", "latest_task_id": task_id, "next_action": "diagnose provider failure"})
+                    write_json(project_state_path, project_state)
                 raise RuntimeError(f"Task {task_id} failed: {json.dumps(status, ensure_ascii=False)}")
             result_url = status.get("result_url") or status.get("url")
             if not result_url:
@@ -269,6 +349,13 @@ def main() -> None:
                 "estimated_balance_delta": round(float(before) - after, 4) if before is not None and after is not None else None,
             })
             write_json(state_path, state)
+            if project_state_path.exists():
+                project_state = load_json(project_state_path)
+                project_state.update({
+                    "stage": "generated", "latest_task_id": task_id,
+                    "latest_take": str(output), "next_action": "run technical and visual QA",
+                })
+                write_json(project_state_path, project_state)
             print(json.dumps({key: state.get(key) for key in ("task_id", "status", "output_path", "balance_before", "balance_after", "estimated_balance_delta")}, indent=2))
             return
         time.sleep(max(args.poll_seconds, 3))

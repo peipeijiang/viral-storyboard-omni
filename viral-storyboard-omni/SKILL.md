@@ -1,56 +1,90 @@
 ---
 name: viral-storyboard-omni
-description: Convert a local viral reference video into a coherent six-panel keyframe storyboard, a PostPlus-inspired provider-agnostic story architecture, an English 10-second video prompt, and an LK888 omni_flash-10s render with QA. Use when Codex needs to recreate the core visual idea of a short video, build a storyboard directly from source frames, submit reference-to-video jobs to Omni Flash, or produce a validated vertical 10-second MP4 without relying on other skills.
+description: Analyze a local viral reference video with semantic keyframes and optional local whisper.cpp ASR, extract its viral DNA, create an original six-frame generation storyboard, compile director-grade shot contracts and continuity locks, submit an LK888 omni_flash-10s render, and run evidence-based visual QA with single-variable retakes. Use for viral short-video recreation, core-idea adaptation, six-panel storyboards, Omni Flash 10-second generation, batch creative variation, or QA/retry workflows without depending on other skills.
 ---
 
 # Viral Storyboard Omni
 
-Turn one local reference video into a six-panel storyboard and a 10-second vertical `omni_flash-10s` result. Use only this folder's scripts and references; do not invoke or copy code from other skills.
+Turn one local reference video into an original, validated 10-second vertical video. Preserve the abstract attention mechanism, not source identities or exact compositions. Use only this folder's scripts and references; do not invoke or copy code from other skills.
 
-## Requirements
+## Requirements and safety
 
 - Require Python 3.10+, `ffmpeg`, `ffprobe`, and `curl`.
+- Use local `whisper.cpp` when `WHISPER_CPP_BIN` and `WHISPER_CPP_MODEL` are configured. Allow analysis without ASR only when speech is irrelevant or unavailable.
 - Require `LK888_API_KEY` only for paid submission.
-- Confirm that the user owns or may transform the source media. For private people or minors, require a legitimate, non-exploitative use and avoid identity-sensitive instructions.
-- Treat temporary reference uploads as public-by-link for their short lifetime. Do not upload confidential frames.
+- Confirm that the user owns or may transform the source media.
+- Treat temporary uploads as public-by-link. Never upload confidential frames.
+- Keep API keys only in environment variables or permission-restricted env files.
 
-## Workflow
-
-### 1. Build a six-panel board
+## 1. Analyze the source video
 
 Run:
 
 ```bash
-python scripts/build_storyboard.py VIDEO --output RUN_DIR --start 0 --window 10
+python scripts/build_storyboard.py VIDEO --output RUN_DIR --start 0 --window 10 --asr auto
 ```
 
-The script creates:
+For mandatory local ASR:
 
-- `generated_images/variant-01.png`: 3×2 storyboard, read left-to-right then top-to-bottom.
-- `images/hook-frame.jpg`: Reference 2, opening lock.
-- `images/payoff-frame.jpg`: Reference 3, payoff lock.
-- `keyframes/frame-01.jpg` through `frame-06.jpg`.
-- `source.json`: extraction provenance.
+```bash
+python scripts/build_storyboard.py VIDEO --output RUN_DIR --asr required \
+  --whisper-cli /path/to/whisper-cli --whisper-model /path/to/model.bin
+```
 
-Use `--times a,b,c,d,e,f` when the automatic six positions miss the best action states. Times are offsets inside the selected window. Prefer one coherent micro-story; do not mix different people or rooms unless the creative explicitly requires it.
+The script samples candidates, computes grayscale motion and novelty, selects six semantic roles, and writes:
 
-Inspect the board visually before continuing. Reject it if identity, room, product, or action continuity breaks across panels.
+- `analysis_images/source-board.png`;
+- `analysis/keyframes/frame-01.jpg` through `frame-06.jpg`;
+- `source-analysis.json`;
+- `transcript.json`.
 
-### 2. Write the story architecture
+Inspect the analysis board and transcript. These source frames are evidence only. Never use them as generation references.
 
-Read [references/postplus-method.md](references/postplus-method.md) and [references/architecture-schema.md](references/architecture-schema.md). Write `RUN_DIR/architecture.json` in English.
+## 2. Extract viral DNA and design a new story shell
 
-Encode:
+Read [references/viral-dna-schema.md](references/viral-dna-schema.md). Write in English:
 
-- one `viewer_question`;
-- one `opening_mechanism` visible in the first 1.5 seconds;
-- exactly six contiguous beats covering 0.0–10.0 seconds;
-- explicit roles for Storyboard, Hook, and Payoff references;
-- reveal timing, visual grammar, continuity locks, native audio, safety, and forbidden drift.
+- `RUN_DIR/viral-dna.json` — Hook, conflict, escalation, payoff, loop, rhythm, core mechanism, preserve/mutate split, and originality rules.
+- `RUN_DIR/creative-plan.json` — New premise, setting, characters, props, payoff, mechanism mapping, and similarity guard.
 
-Preserve the source's abstract creative mechanism, not logos, watermarks, exact captions, or unsupported product claims. For a visual-first source, keep dialogue short and let the physical payoff carry the clip.
+Preserve causal structure, attention mechanism, emotional curve, and timing principle. Change identities, setting, props, specific actions, composition, dialogue, and protected elements. Do not merely rename source elements while retaining the same images.
 
-### 3. Compile and validate the English prompt
+## 3. Generate and assemble a new six-frame board
+
+Generate six separate 9:16 images from `creative-plan.json`, one for each function:
+
+1. Hook
+2. Setup
+3. Trigger
+4. Escalation
+5. Climax
+6. Payoff
+
+Keep entity design, wardrobe, environment, camera side, prop appearance, and spatial relationships consistent. Then run:
+
+```bash
+python scripts/build_generation_board.py RUN_DIR FRAME_1 FRAME_2 FRAME_3 FRAME_4 FRAME_5 FRAME_6
+```
+
+The script rejects known source-analysis frames and writes:
+
+- `generated_images/variant-01.png`;
+- `generation_frames/frame-01.jpg` through `frame-06.jpg`;
+- `images/hook-frame.jpg`;
+- `images/payoff-frame.jpg`;
+- `reference-manifest.json` with explicit Storyboard, Hook, and Payoff roles.
+
+Inspect the board before continuing. Reject inconsistent identities, room, lighting, object shape/count, camera axis, or action state.
+
+## 4. Write director-grade shot contracts
+
+Read [references/postplus-method.md](references/postplus-method.md) and [references/architecture-schema.md](references/architecture-schema.md). Write `RUN_DIR/architecture.json` in English with schema version 2.
+
+Use exactly six contiguous contracts covering 0.0–10.0 seconds in this order: Hook, Setup, Trigger, Escalation, Climax, Payoff. Every contract must define intention, camera/lens, blocking, visible start/action/end state, anchors, audio, acceptance criteria, and local prohibitions.
+
+Build a structured continuity ledger with stable entity IDs, immutable features, prop IDs/counts, spatial rules, and global locks. Ensure every action end state agrees with the next action start state.
+
+## 5. Compile and validate
 
 Run:
 
@@ -58,62 +92,76 @@ Run:
 python scripts/compile_package.py RUN_DIR/architecture.json --run-dir RUN_DIR
 ```
 
-This deterministically writes `request-architecture.json` and `ugc_prompts.json`. Fix every validation error before submission. Never manually bypass missing reference files, non-contiguous timing, a duration other than 10 seconds, or an aspect ratio other than 9:16.
+The compiler validates Viral DNA, creative originality, reference roles, six shot contracts, continuity, timing, and files. It writes:
 
-### 4. Preview the paid request
+- `request-architecture.json`;
+- `ugc_prompts.json`;
+- `project-state.json`.
 
-Run without `--submit`:
+Fix every validation error. Do not bypass schema version, source-frame separation, reference order, 10-second duration, or 9:16 ratio.
+
+## 6. Preview and submit
+
+Preview without uploads or payment:
 
 ```bash
 python scripts/submit_omni.py RUN_DIR --env-file /path/to/.env
 ```
 
-The preview contains local reference paths, the exact model, prompt, and parameters. Confirm:
+Confirm `model=omni_flash-10s`, `aspect_ratio=9:16`, three new references, no source-analysis frames, and no instructions to render grids, captions, logos, UI, or watermarks.
 
-- `model=omni_flash-10s`;
-- `aspect_ratio=9:16`;
-- Image 1 is the board, Image 2 the hook, Image 3 the payoff;
-- the prompt says never to render the grid itself;
-- the prompt contains no platform UI, captions, logos, or watermarks.
-
-### 5. Submit only with explicit authorization
-
-After the user explicitly authorizes the paid generation, run:
+Submit only after explicit paid-generation authorization:
 
 ```bash
 python scripts/submit_omni.py RUN_DIR --env-file /path/to/.env --submit
 ```
 
-The script queries balance, uploads references, submits one task, polls to a final state, downloads `videos/variant-01.mp4`, records the reference chain and reports before/after balance. Do not silently switch models or providers. If the task fails, report the exact task ID, state, provider error, and whether a refund is shown.
+The script checks balance, uploads references, creates one task without retrying the paid POST, polls, downloads the MP4, and updates project state. Resume interrupted polling with `--submit --resume-task TASK_ID`; do not create a duplicate task.
 
-### 6. QA the render
+## 7. Run technical and multimodal visual QA
 
-Run:
+First generate deterministic evidence:
 
 ```bash
-python scripts/qa_video.py RUN_DIR/videos/variant-01.mp4 --output-dir RUN_DIR/qa --strict
+python scripts/qa_video.py RUN_DIR/videos/variant-01.mp4 \
+  --run-dir RUN_DIR --output-dir RUN_DIR/qa
 ```
 
-Inspect `qa/contact-sheet.jpg` for:
+Inspect `qa/contact-sheet.jpg`, all `qa/evidence_frames`, the generation board, Hook, Payoff, and source-analysis board. Read [references/visual-qa-schema.md](references/visual-qa-schema.md), then write `qa/visual-assessment.json` with evidence-backed scores for:
 
-- board order reflected as continuous motion, without showing the board;
-- hook visible immediately;
-- payoff visible before 10 seconds;
-- stable person, room, wardrobe, object shape, and count;
-- no grid, panel number, caption, UI, logo, or watermark residue.
+- Hook;
+- story completion;
+- Payoff;
+- continuity;
+- physics;
+- reference leakage;
+- silent viral readability;
+- originality relative to the source.
 
-Technical QA must pass 720×1280, H.264 video, an audio stream, and 9.5–10.5 seconds. Visual QA remains a human/agent judgment; do not claim it passed without viewing the contact sheet.
+Validate the complete QA:
 
-## Security and failure rules
+```bash
+python scripts/qa_video.py RUN_DIR/videos/variant-01.mp4 \
+  --run-dir RUN_DIR --output-dir RUN_DIR/qa \
+  --visual-assessment RUN_DIR/qa/visual-assessment.json --strict
+```
 
-- Store API keys only in environment variables or a permission-restricted env file. Never write keys into JSON, prompts, logs, README, or Git history.
-- Keep `--submit` opt-in. A dry run must not upload frames or create a paid task.
-- Stop on insufficient balance, missing references, malformed API responses, failed safety review, or a final failed task.
-- Retry transient network calls, but do not automatically retry a paid failed generation unless the provider confirms a refund and the user authorizes one retry.
-- Keep all output provenance: local references, temporary URLs, task ID, model parameters, final status, result URL, and local MP4 path.
+Do not claim visual success unless every rubric score is at least 4/5 and technical QA passes.
 
-## References
+## 8. Create a single-variable retake
 
-- Read [references/postplus-method.md](references/postplus-method.md) before authoring a new architecture.
-- Read [references/architecture-schema.md](references/architecture-schema.md) for the exact input contract.
-- Read [references/lk888-api.md](references/lk888-api.md) only when debugging provider behavior.
+When QA fails, run:
+
+```bash
+python scripts/plan_retake.py RUN_DIR/qa/qa.json \
+  --architecture RUN_DIR/architecture.json --output RUN_DIR/retake-plan.json
+```
+
+Modify only the one variable named in `retake-plan.json`; keep the creative plan, accepted visual elements, other shot contracts, and continuity locks unchanged. Recompile and preview. A retake plan does not authorize a paid resubmission; obtain explicit authorization again.
+
+## Failure and provenance rules
+
+- Stop on missing references, invalid contracts, malformed API responses, insufficient balance, safety failure, or failed provider task.
+- Retry transient reads/uploads/status checks, but never automatically retry a paid create request.
+- Preserve source analysis, transcript, Viral DNA, creative plan, generation frames, reference manifest, contracts, prompts, task state, QA evidence, assessment, and retake plan.
+- Record exact task ID, provider state/error, refund evidence, result URL, local MP4 path, and balance delta.
