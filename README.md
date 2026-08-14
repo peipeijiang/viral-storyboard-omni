@@ -1,214 +1,243 @@
+<div align="center">
+
 # Viral Storyboard Omni
 
-[中文](./README.md) · [English](./README_EN.md)
+把一条有权使用的短视频，转化为可审计的创意复刻或原版复刻工作流：本地 Whisper、故事版、导演合同、Omni Flash 10 秒生成与多模态 QA。
 
-[![Validate](https://github.com/peipeijiang/viral-storyboard-omni/actions/workflows/validate.yml/badge.svg)](https://github.com/peipeijiang/viral-storyboard-omni/actions/workflows/validate.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
-[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](https://www.python.org/)
+**简体中文** · [English](README.en.md)
 
-一个完全独立的 Codex Skill：分析本地爆款短视频，提炼可迁移的核心创意，重新设计并生成六格故事板，编译导演级镜头合同与连续性约束，预览或提交 `omni_flash-10s`，最后通过技术与视觉质检决定是否进行单变量重拍。
+[![Validate](https://img.shields.io/github/actions/workflow/status/peipeijiang/viral-storyboard-omni/validate.yml?branch=main&style=for-the-badge&label=Validate)](https://github.com/peipeijiang/viral-storyboard-omni/actions/workflows/validate.yml)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
+[![MIT License](https://img.shields.io/github/license/peipeijiang/viral-storyboard-omni?style=for-the-badge)](LICENSE)
 
-它复刻的是爆款的注意力机制、因果结构、情绪曲线和节奏原则，而不是原片人物、场景或构图。**原片分析帧仅用于理解，绝不会作为视频生成参考图提交。**
+</div>
 
-## 工作流程
+`viral-storyboard-omni` 是一个面向 Codex 的 schema v3 Skill。它先要求用户明确选择复刻模式并确认素材权利，再将源视频编译为结构化分析、参考图合同、逐镜导演合同、生成提示词和验收证据。目标模型固定为 `omni_flash-10s`，输出规格固定为 10 秒、9:16。
+
+## 先选择复刻模式
+
+| | 创意复刻 `creative_adaptation` | 原版复刻 `faithful_replication` |
+|---|---|---|
+| 核心目标 | 提取通用 Viral DNA，重新设计人物、场景、道具与视觉外壳 | 尽量复原原片的镜头顺序、时间、构图、运镜、动作、物体关系、节奏和语音时间 |
+| 保留内容 | 注意力机制、进度机制、价值交付和节奏原则 | 每个源片段中有证据的视觉与声音事实 |
+| 可修改内容 | 新创意方案中明确设计的内容 | 仅限用户写入 `authorized_mutations` 的项目 |
+| 源视频关键帧 | 只参与分析，不提交给视频模型 | 在权利确认后可作为 binding 参考图直接提交 |
+| 故事版 | 使用产品原生参考图，或一次生成完整新故事版后拆格 QA | 默认直接使用源片六张关键帧；必要时换成更准确的源对齐帧 |
+| 特有产物 | `creative-plan.json` | `source-segments.json`，连续覆盖 0.0–10.0 秒 |
+
+两种模式不能混用。Skill 不会替用户猜测模式，也不会在未确认素材权利时开始分析。
+
+## 60 秒开始
+
+### 安装
+
+```bash
+git clone https://github.com/peipeijiang/viral-storyboard-omni.git
+cp -R viral-storyboard-omni/viral-storyboard-omni ~/.agents/skills/
+```
+
+运行依赖：Python 3.10+、`ffmpeg`、`ffprobe`、`curl`、本地 `whisper-cli` 和本地 ggml Whisper 模型。每次运行都必须完成本地 ASR，包括看起来没有对白的视频；脚本不会联网下载 Whisper 模型。
+
+### 直接交给 Codex
+
+创意复刻：
+
+```text
+使用 $viral-storyboard-omni 对这个我有权处理的参考视频做创意复刻。
+先完成本地 Whisper 和逐段状态审计，只保留抽象 Viral DNA；人物、场景、道具、构图和对白全部重新设计。
+生成故事版和 10 秒 9:16 Omni Flash 导演合同，预览后等我明确批准再付费提交。
+```
+
+原版复刻：
+
+```text
+使用 $viral-storyboard-omni 对这个我有权复刻的参考视频做原版复刻。
+逐段保持镜头顺序、时间、构图、运镜、动作、物体关系、节奏和语音时间；只把产品替换为我提供的产品，其他变化都不授权。
+直接用源片关键帧建立 binding 故事版，预览后等我明确批准再付费提交。
+```
+
+## 完整工作流
 
 ```mermaid
-flowchart LR
-    A["本地参考视频"] --> B["语义关键帧 + 本地 ASR"]
-    B --> C["爆款 DNA"]
-    C --> D["全新创意方案"]
-    D --> E["六张原创 9:16 画面"]
-    E --> F["生成故事板"]
-    F --> G["镜头合同 + 连续性账本"]
-    G --> H["Omni Flash 10s 预览 / 提交"]
-    H --> I["技术 + 视觉 QA"]
-    I --> J["单变量重拍"]
+flowchart TD
+    A["本地源视频"] --> B{"人工门禁：选择模式<br/>并确认素材权利"}
+    B --> C["本地 Whisper ASR<br/>ffmpeg / ffprobe"]
+    C --> D["逐帧状态审计 + 全片段描述<br/>source-analysis / transcript / Viral DNA"]
+    D --> E{"模式分流"}
+    E -->|创意复刻| F["creative-plan<br/>保留机制，重做视觉外壳"]
+    E -->|原版复刻| G["source-segments<br/>源片事实 + 授权变更白名单"]
+    F --> H{"故事版来源"}
+    G --> H
+    H -->|已有准确参考| I["选择产品原生帧或源片关键帧"]
+    H -->|需要新视觉故事| J["一次生成完整 3×2 / 3×3 故事版"]
+    I --> K["合成故事板 + 拆格 QA<br/>entry / closure / reference manifest"]
+    J --> K
+    K --> L["导演合同 architecture.json<br/>1–12 个连续镜头 + 连续性/组件事件账本"]
+    L --> M["compile_package.py<br/>一致性锁 + 禁止项 + 精确音频合同"]
+    M --> N{"人工检查预览<br/>是否批准付费生成？"}
+    N -->|否| L
+    N -->|是| O["submit_omni.py<br/>LK888 omni_flash-10s"]
+    O --> P["MP4 + task state + cost evidence"]
+    P --> Q["技术 QA + 多模态视觉 QA"]
+    Q --> R{"技术通过且每项 ≥ 4/5？"}
+    R -->|是| S["交付视频、提示词、合同与 QA 证据"]
+    R -->|否| T["plan_revision.py<br/>按根因扩大修订范围"]
+    T --> U{"人工批准修订与再次付费？"}
+    U -->|修订| K
+    U -->|停止| V["保留失败证据与修订计划"]
+
+    W["设计方法来源（非运行依赖）<br/>Codex-Skills / seedance-storyboard-skill<br/>postplus-skills / AI-Prompts"] -.-> K
+
+    classDef gate fill:#fff2cc,stroke:#b8860b,color:#222;
+    classDef local fill:#e8f3ff,stroke:#3973ac,color:#222;
+    classDef paid fill:#fde9e7,stroke:#c33,color:#222;
+    classDef output fill:#e7f6e7,stroke:#398439,color:#222;
+    class B,E,H,N,R,U gate;
+    class A,C,D,F,G,I,J,K,L,M,Q,T,W local;
+    class O paid;
+    class P,S,V output;
 ```
 
-## 八项核心能力
+其中四套参考 Skill 只提供故事版与提示词方法论，已整理进 [`integrated-storyboard-prompt-method.md`](viral-storyboard-omni/references/integrated-storyboard-prompt-method.md)；它们不是运行时依赖。
 
-| 能力 | 作用 | 主要产物 |
-|---|---|---|
-| 语义视频分析 | 根据运动量、画面新颖度和叙事角色选取六个关键时刻，而非机械等距截图 | `source-analysis.json`、原片分析板 |
-| 本地语音识别 | 使用 `whisper.cpp` 在本机提取对白与节奏线索，视频无需上传到 ASR 服务 | `transcript.json` |
-| 爆款 DNA 提炼 | 分离 Hook、冲突、升级、Payoff、循环点以及“保留/改变”边界 | `viral-dna.json` |
-| 原创故事重构 | 更换人物、环境、道具、动作、对白与构图，同时保留抽象传播机制 | `creative-plan.json` |
-| 全新六格故事板 | 将六张原创竖图组装成生成用故事板，并通过感知指纹阻止原片帧混入 | `variant-01.png`、三张生成参考图 |
-| 镜头合同与连续性账本 | 为每个镜头约束机位、调度、起止状态、锚点、声音、验收条件及跨镜头状态 | `architecture.json` |
-| 安全预览与付费提交 | 固定编译为 9:16、10 秒、三参考图的 `omni_flash-10s` 请求；默认仅预览 | `ugc_prompts.json`、`project-state.json`、MP4 |
-| 视觉 QA 与单变量重拍 | 同时检查技术参数、剧情完成度、连续性、物理合理性、参考泄漏和原创度 | `qa.json`、`visual-assessment.json`、`retake-plan.json` |
+## v3 的核心约束
 
-## 安装
+| 约束 | v3 如何执行 |
+|---|---|
+| 强制本地语音识别 | `build_storyboard.py` 必须得到完成状态的本地 Whisper 结果，编译器再次校验 `transcript.json` |
+| 通用 Viral DNA | 不强迫所有视频套用 Hook/Conflict/Escalation；使用 `entry_signal`、`viewer_contract`、`progression_engine`、`value_delivery`、`temporal_pattern`、`closure_strategy` 与 `core_mechanism`，tension/escalation 可为空 |
+| 全片段描述 | 原版复刻按剪辑、动作、镜头、物体状态和音频变化分段；六张关键帧不能替代片段合同 |
+| 可审计参考图 | 每张图标记 `binding`、`inspiration-only` 或 `excluded`，并声明 `must_control`、`may_learn`、`must_not_copy`、`must_not_render` |
+| 导演级提示词 | 1–12 个连续镜头精确覆盖 0.0–10.0 秒，包含起止状态、动作、镜头、节奏、声音、正向一致性锁和针对性禁止项 |
+| 付费安全 | 默认只预览；`--submit` 需要明确授权；付费创建请求不会自动重试，已有任务只能用 task ID 续查 |
+| QA 闭环 | 技术 QA 与模式专属视觉 QA 都通过后才交付；失败后做根因修订，不再使用“单变量重拍” |
+
+### 同一物理模块只能安装一次
+
+对于悬浮拼装、积木式增长和多产品依次搭建，v3 使用稳定的 `component_id` 和组件事件账本：
+
+- 每个组件只有一个 `install_shot`，且 `installation_count` 必须等于 `1`；
+- 每个镜头分别声明 `already_installed_ids` 与 `new_component_ids`；
+- 已安装组件必须持续存在，不能再次下降、吸附、卡合、变形或重复安装；
+- 同义标签如果指向同一物理模块，必须先合并成一个组件 ID；
+- 完整产品可以作为刚体移动、旋转或退到后景，但这必须标记为整品移动，不能伪装成第二次安装；
+- 多个完成产品可以前后错开并局部重叠，但不能完全遮挡，人物与其所属产品的空间关系需要写入连续性账本。
+
+编译器会拒绝组件账本与镜头事件不一致的合同，视觉 QA 还会对生成视频进行第二次检查。
+
+## 故事版与参考图策略
+
+默认采用六个 9:16 锚点组成 3×2 故事板。多产品依次拼装时，如果六格无法保留每个产品的开始、增长和完成状态，可以升级为 3×3 九宫格。
+
+- 有准确产品图时，优先选择产品原生帧并直接合成故事板，避免多一次图像生成造成产品漂移。
+- 必须创造新故事时，一次生成完整故事板，再拆成独立面板检查身份、几何、构图和状态链；默认不逐张生成。
+- 原版复刻默认使用源视频关键帧作为 binding 面板。
+- 提交给视频模型的是一张复合故事板，以及开场帧和收束帧；网格和分隔线被明确禁止出现在视频里。
+
+## 命令行流程
+
+以下命令在 `viral-storyboard-omni/` 目录内执行。
+
+### 1. 分析与本地 Whisper
 
 ```bash
-git clone https://github.com/peipeijiang/viral-storyboard-omni.git /tmp/viral-storyboard-omni
-cp -R /tmp/viral-storyboard-omni/viral-storyboard-omni ~/.codex/skills/
+python scripts/build_storyboard.py VIDEO --output RUN_DIR \
+  --mode creative_adaptation --confirm-source-rights --start 0 --window 10
+
+python scripts/build_storyboard.py VIDEO --output RUN_DIR \
+  --mode faithful_replication --confirm-source-rights --start 0 --window 10
 ```
 
-如果使用 Codex Switcher，可将最后一行的目标目录改成 `~/.codex-switcher/skills/`。安装或更新后，重新加载 Codex 的 Skill 列表。
-
-基础依赖：Python 3.10+、`ffmpeg`、`ffprobe` 和 `curl`。macOS 可通过 Homebrew 安装：
+自动发现失败时，显式传入本地模型：
 
 ```bash
-brew install ffmpeg whisper-cpp
-mkdir -p ~/.cache/whisper.cpp
-curl -L https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin \
-  -o ~/.cache/whisper.cpp/ggml-base.bin
-
-export WHISPER_CPP_BIN="$(command -v whisper-cli)"
-export WHISPER_CPP_MODEL="$HOME/.cache/whisper.cpp/ggml-base.bin"
+python scripts/build_storyboard.py VIDEO --output RUN_DIR \
+  --mode faithful_replication --confirm-source-rights \
+  --whisper-cli /path/to/whisper-cli \
+  --whisper-model /path/to/ggml-model.bin
 ```
 
-`whisper.cpp` 只负责本地语音识别；无对白视频可使用自动模式跳过。只有付费提交时才需要 `LK888_API_KEY`。
+然后按 schema 写入两种模式都需要的 `viral-dna.json`、`architecture.json`，以及创意模式的 `creative-plan.json` 或原版模式的 `source-segments.json`。
 
-## 在 Codex 中使用
-
-```text
-使用 $viral-storyboard-omni，分析这个本地参考视频，提炼爆款 DNA，设计一套全新的六格故事板，并预览 10 秒 Omni Flash 请求。先不要提交。
-```
-
-Skill 会按 [完整执行规范](./viral-storyboard-omni/SKILL.md) 逐步产出文件，并在任何付费请求前等待明确授权。
-
-## 命令行快速上手
-
-以下命令均从仓库内的 Skill 目录运行：
+### 2. 构建生成故事板
 
 ```bash
-cd viral-storyboard-omni
+# 创意复刻：传入 6 张或 9 张新帧/产品原生帧
+python scripts/build_generation_board.py RUN_DIR FRAME_1 FRAME_2 FRAME_3 FRAME_4 FRAME_5 FRAME_6 \
+  --mode creative_adaptation
+
+# 原版复刻：默认读取已提取的 6 张源片关键帧
+python scripts/build_generation_board.py RUN_DIR --mode faithful_replication
 ```
 
-### 1. 分析原片
+### 3. 编译、预览与提交
 
 ```bash
-python scripts/build_storyboard.py /path/to/reference.mp4 \
-  --output /path/to/run --start 0 --window 10 --asr auto
+python scripts/compile_package.py RUN_DIR/architecture.json --run-dir RUN_DIR
+
+# 只校验与预览，不上传、不付费
+python scripts/submit_omni.py RUN_DIR --env-file /path/to/.env
+
+# 得到用户本次明确付费授权后才执行
+python scripts/submit_omni.py RUN_DIR --env-file /path/to/.env --submit
+
+# 中断后续查已有任务；不会创建新任务
+python scripts/submit_omni.py RUN_DIR --env-file /path/to/.env \
+  --submit --resume-task TASK_ID
 ```
 
-需要强制使用本地 ASR 时：
+仅当服务商明确返回单参考图通道限制、完整故事板已经包含 binding 开场和结尾，并重新获得付费授权后，才可使用 `--reference-mode storyboard-only`。
+
+### 4. QA 与根因修订
 
 ```bash
-python scripts/build_storyboard.py /path/to/reference.mp4 \
-  --output /path/to/run --asr required \
-  --whisper-cli "$WHISPER_CPP_BIN" \
-  --whisper-model "$WHISPER_CPP_MODEL"
+python scripts/qa_video.py RUN_DIR/videos/variant-01.mp4 \
+  --run-dir RUN_DIR --output-dir RUN_DIR/qa
+
+python scripts/qa_video.py RUN_DIR/videos/variant-01.mp4 \
+  --run-dir RUN_DIR --output-dir RUN_DIR/qa \
+  --visual-assessment RUN_DIR/qa/visual-assessment.json --strict
+
+python scripts/plan_revision.py RUN_DIR/qa/qa.json \
+  --architecture RUN_DIR/architecture.json \
+  --output RUN_DIR/revision-plan.json
 ```
 
-检查 `analysis_images/source-board.png` 和 `transcript.json`。这些文件只作为分析证据，禁止用于生成参考图。
+## 主要产物
 
-### 2. 提炼 DNA 并重构创意
+| 产物 | 用途 |
+|---|---|
+| `source-analysis.json` / `transcript.json` | 模式、权利、本地 ASR 与源素材证据 |
+| `source-segments.json` | 原版复刻的完整分段事实合同 |
+| `viral-dna.json` / `creative-plan.json` | 通用注意力机制与创意模式的新外壳 |
+| `generated_images/variant-01.png` / `generation_frames/` | 复合故事板与可单独检查的面板 |
+| `reference-manifest.json` | 三张参考图的角色、约束和来源策略 |
+| `architecture.json` | 逐镜导演合同、连续性账本和组件事件账本 |
+| `ugc_prompts.json` / `request-architecture.json` | 已编译提示词与请求参数 |
+| `project-state.json` | task ID、服务商状态、结果、余额变化和本地路径 |
+| `qa/` / `revision-plan.json` | 技术证据、视觉评分与根因修订范围 |
 
-按照 [爆款 DNA Schema](./viral-storyboard-omni/references/viral-dna-schema.md) 编写：
+## 费用、隐私与权利边界
 
-- `viral-dna.json`：核心机制、Hook、冲突、升级、Payoff、Loop、节奏、保留项与变更项；
-- `creative-plan.json`：全新人物、场景、道具、动作、结局，以及与原机制的对应关系和相似度护栏。
+> [!IMPORTANT]
+> `submit_omni.py` 默认只做预览。只有用户针对当前版本明确批准付费生成后才能添加 `--submit`。超时或连接中断不能自动重试付费 POST；应使用已有 `TASK_ID` 续查。
 
-### 3. 生成全新六格故事板
+> [!WARNING]
+> 临时上传的参考图应视为“持链接可访问”。不要上传机密素材。API Key 只能放在环境变量或权限为 `0600` 的 env 文件中，不得提交到仓库。
 
-使用可用的图像生成服务，根据 `creative-plan.json` 分别生成 Hook、Setup、Trigger、Escalation、Climax、Payoff 六张 9:16 原创画面，再组装故事板：
+> [!WARNING]
+> 使用者必须拥有或取得分析、改编或复刻源视频及其中人物、产品、声音、音乐、商标和其他受保护元素的权利。原版复刻模式的技术能力不构成权利授权。
 
-```bash
-python scripts/build_generation_board.py /path/to/run \
-  frame-01.png frame-02.png frame-03.png \
-  frame-04.png frame-05.png frame-06.png
-```
-
-脚本会检查原片帧指纹，输出故事板、Hook、Payoff 以及严格排序的三参考图清单。若人物、服装、空间、道具或动作状态不连续，应先重做图片。
-
-### 4. 编写镜头合同并编译
-
-参考 [PostPlus 方法](./viral-storyboard-omni/references/postplus-method.md) 与 [镜头架构 Schema](./viral-storyboard-omni/references/architecture-schema.md)，创建 `architecture.json`。六段镜头必须连续覆盖 0–10 秒，并让上一镜头的结束状态与下一镜头的开始状态一致。
-
-```bash
-python scripts/compile_package.py /path/to/run/architecture.json \
-  --run-dir /path/to/run
-```
-
-### 5. 预览或提交 Omni Flash
-
-默认只生成请求预览，不上传、不扣费：
-
-```bash
-python scripts/submit_omni.py /path/to/run --env-file /path/to/.env
-```
-
-只有在用户明确授权后才添加 `--submit`：
-
-```bash
-python scripts/submit_omni.py /path/to/run \
-  --env-file /path/to/.env --submit
-```
-
-任务轮询中断时，应通过 `--resume-task TASK_ID` 恢复原任务，不能重复创建付费请求。
-
-### 6. 质检与重拍
-
-先生成确定性的技术证据与视频接触表：
-
-```bash
-python scripts/qa_video.py /path/to/run/videos/variant-01.mp4 \
-  --run-dir /path/to/run --output-dir /path/to/run/qa
-```
-
-按照 [视觉 QA Schema](./viral-storyboard-omni/references/visual-qa-schema.md) 编写 `qa/visual-assessment.json`，再进行严格验证：
-
-```bash
-python scripts/qa_video.py /path/to/run/videos/variant-01.mp4 \
-  --run-dir /path/to/run --output-dir /path/to/run/qa \
-  --visual-assessment /path/to/run/qa/visual-assessment.json --strict
-```
-
-如未通过，只生成单变量重拍计划，不自动产生第二次费用：
-
-```bash
-python scripts/plan_retake.py /path/to/run/qa/qa.json \
-  --architecture /path/to/run/architecture.json \
-  --output /path/to/run/retake-plan.json
-```
-
-## 三张参考图的职责
-
-| 顺序 | 参考图 | 控制内容 |
-|---|---|---|
-| Image 1 | Storyboard | 六个镜头的顺序、动作进程、构图与节奏 |
-| Image 2 | Hook | 开场人物、环境、机位方向与物体位置 |
-| Image 3 | Payoff | 最终变化、反应、证据画面与循环衔接 |
-
-三张图都来自全新生成板。原片分析板、字幕、Logo、水印、平台 UI 和故事板网格不得进入最终视频。
-
-## 安全与费用边界
-
-- `--submit` 是付费请求的唯一开关，预览是默认行为。
-- API Key 仅存放在环境变量或权限为 `600` 的本地环境文件中，禁止提交到 Git。
-- 临时参考图上传是“持链接可访问”的公开形式，不要处理机密素材。
-- 付费创建请求永不自动重试；恢复已有任务时必须复用 task ID。
-- 使用者应确保有权分析和改编参考素材，并避免复刻受保护的人物身份、商标和独特视觉资产。
-
-## 项目结构
-
-```text
-.
-├── README.md
-├── README_EN.md
-├── LICENSE
-├── tests/
-└── viral-storyboard-omni/
-    ├── SKILL.md
-    ├── scripts/
-    └── references/
-```
-
-## 测试
+## 开发与验证
 
 ```bash
 python -m py_compile viral-storyboard-omni/scripts/*.py
+python -m unittest discover -s tests -v
+python -m unittest discover -s viral-storyboard-omni/tests -v
 ```
 
-仓库内仍保留早期 v1 单元测试样例；在完成 v2 接口迁移前，不应把它们作为当前版本的通过标准。
-
-## 方法来源
-
-本项目借鉴了 [Claude Video](https://github.com/bradautomates/claude-video) 的视频理解与工作流组织思路、[Seedance 2.0](https://github.com/Emily2040/seedance-2.0) 的导演化镜头控制与连续性思路，以及 PostPlus 风格的六格结构和参考图职责划分。当前仓库是独立实现，运行时不依赖上述仓库或其他 Skill。
+仓库测试覆盖组件唯一安装、付费请求禁自动重试、密钥文件权限，以及创意复刻/原版复刻完整编译链。
 
 ## License
 
-[MIT](./LICENSE)
+[MIT](LICENSE)

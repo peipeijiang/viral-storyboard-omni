@@ -10,11 +10,11 @@ from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MODULE_PATH = ROOT / "viral-storyboard-omni" / "scripts" / "compile_package.py"
-SPEC = importlib.util.spec_from_file_location("compile_package", MODULE_PATH)
-MODULE = importlib.util.module_from_spec(SPEC)
-assert SPEC and SPEC.loader
-SPEC.loader.exec_module(MODULE)
+COMPILE_PATH = ROOT / "viral-storyboard-omni" / "scripts" / "compile_package.py"
+COMPILE_SPEC = importlib.util.spec_from_file_location("compile_package", COMPILE_PATH)
+COMPILE_MODULE = importlib.util.module_from_spec(COMPILE_SPEC)
+assert COMPILE_SPEC and COMPILE_SPEC.loader
+COMPILE_SPEC.loader.exec_module(COMPILE_MODULE)
 
 SUBMIT_PATH = ROOT / "viral-storyboard-omni" / "scripts" / "submit_omni.py"
 SUBMIT_SPEC = importlib.util.spec_from_file_location("submit_omni", SUBMIT_PATH)
@@ -23,54 +23,70 @@ assert SUBMIT_SPEC and SUBMIT_SPEC.loader
 SUBMIT_SPEC.loader.exec_module(SUBMIT_MODULE)
 
 
-def architecture():
+def shot(component_ids: list[str]) -> dict[str, object]:
     return {
-        "title": "Test sequence",
-        "viewer_question": "What happens next",
-        "opening_mechanism": "A bright object enters the foreground",
-        "product_reveal_timing": "The trigger appears at 2 seconds and the payoff lands after 8 seconds",
-        "reference_policy": "Keep the same subject, room and object across all references.",
-        "storyboard": [
-            {"start": 0.0, "end": 1.5, "visual": "Opening shot", "spoken": ""},
-            {"start": 1.5, "end": 2.5, "visual": "Trigger approaches", "spoken": "Ready?"},
-            {"start": 2.5, "end": 4.0, "visual": "Reaction begins", "spoken": ""},
-            {"start": 4.0, "end": 6.0, "visual": "Transformation expands", "spoken": "Wow"},
-            {"start": 6.0, "end": 8.2, "visual": "Reaction peaks", "spoken": ""},
-            {"start": 8.2, "end": 10.0, "visual": "Payoff lands", "spoken": ""},
-        ],
-        "visual_grammar": "Authentic handheld phone camera",
-        "continuity": ["Keep one subject and one object"],
-        "safety": ["Keep every action safe"],
-        "native_audio": "Natural room tone and only assigned dialogue",
-        "forbidden_drift": ["Do not change the room"],
+        "id": "shot-01",
+        "source_segment_ids": ["segment-01"],
+        "start": 0.0,
+        "end": 10.0,
+        "function": "complete demonstration",
+        "subject_intent": "Show one complete action.",
+        "camera": {
+            "shot_size": "medium",
+            "angle": "eye level",
+            "movement": "locked",
+            "lens": "28mm",
+        },
+        "blocking": "Subject left, product center.",
+        "state_id_before": "state-00",
+        "state_id_after": "state-01",
+        "action_start_state": "Product is idle.",
+        "action": "Subject demonstrates the product.",
+        "action_end_state": "Product result is visible.",
+        "effects": "Natural motion blur.",
+        "rhythm": "Continuous readable action.",
+        "transition": "No cut.",
+        "environment_anchors": ["same room"],
+        "audio_cue": "Room tone and handling sound.",
+        "spoken": "",
+        "must_keep": ["product geometry"],
+        "may_change": [],
+        "already_installed_ids": [],
+        "new_component_ids": component_ids,
+        "acceptance_criteria": ["Final state is visible."],
+        "forbidden": ["no extra product"],
     }
 
 
-class PackageTests(unittest.TestCase):
-    def test_valid_timeline(self):
-        beats = MODULE.validate_beats(architecture()["storyboard"])
-        self.assertEqual(len(beats), 6)
-        self.assertEqual(beats[-1]["end"], 10.0)
+def component_architecture(component_ids: list[str]) -> dict[str, object]:
+    return {
+        "shot_contracts": [shot(component_ids)],
+        "component_event_ledger": [{
+            "component_id": "product-a",
+            "label": "single demonstration product",
+            "aliases": ["demonstration object"],
+            "install_shot": "shot-01",
+            "installation_count": 1,
+        }],
+    }
 
-    def test_non_contiguous_timeline_fails(self):
-        data = architecture()["storyboard"]
-        data[2]["start"] = 2.7
+
+class CompilerGateTests(unittest.TestCase):
+    def test_component_is_installed_exactly_once(self) -> None:
+        data = component_architecture(["product-a"])
+        shots = COMPILE_MODULE.validate_shots(data)
+        ledger = COMPILE_MODULE.validate_component_events(data, shots)
+        self.assertEqual([item["component_id"] for item in ledger], ["product-a"])
+
+    def test_missing_install_event_is_rejected(self) -> None:
+        data = component_architecture([])
+        shots = COMPILE_MODULE.validate_shots(data)
         with self.assertRaises(SystemExit):
-            MODULE.validate_beats(data)
-
-    def test_prompt_locks_reference_order(self):
-        data = architecture()
-        prompt = MODULE.build_prompt(data, MODULE.validate_beats(data["storyboard"]))
-        self.assertIn("[Image 1]", prompt)
-        self.assertIn("[Image 2]", prompt)
-        self.assertIn("[Image 3]", prompt)
-        self.assertIn("never display the grid", prompt)
-        self.assertIn("0.0-1.5s", prompt)
-        self.assertIn("8.2-10.0s", prompt)
+            COMPILE_MODULE.validate_component_events(data, shots)
 
 
 class SubmissionSafetyTests(unittest.TestCase):
-    def test_paid_post_can_disable_retries(self):
+    def test_paid_post_can_disable_retries(self) -> None:
         with mock.patch.object(
             SUBMIT_MODULE.urllib.request,
             "urlopen",
@@ -88,7 +104,7 @@ class SubmissionSafetyTests(unittest.TestCase):
         self.assertEqual(mocked.call_count, 1)
 
     @unittest.skipUnless(os.name == "posix", "POSIX permission test")
-    def test_env_file_must_be_private(self):
+    def test_env_file_must_be_private(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / ".env"
             path.write_text("LK888_API_KEY=test\n", encoding="utf-8")

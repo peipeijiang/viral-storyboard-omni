@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import ssl
 import stat
 import subprocess
 import tempfile
@@ -20,6 +21,17 @@ from typing import Any
 MODEL = "omni_flash-10s"
 ASPECT_RATIO = "9:16"
 DEFAULT_BASE_URL = "https://api.lk888.ai/api"
+
+
+def ssl_context() -> ssl.SSLContext:
+    cafile = os.environ.get("SSL_CERT_FILE", "").strip()
+    if not cafile:
+        try:
+            import certifi  # type: ignore
+            cafile = certifi.where()
+        except ImportError:
+            cafile = ""
+    return ssl.create_default_context(cafile=cafile or None)
 
 
 def load_env_file(path: Path | None) -> None:
@@ -71,7 +83,7 @@ def api_request(
     last_error: Exception | None = None
     for attempt in range(1, retries + 1):
         try:
-            with urllib.request.urlopen(request, timeout=120) as response:
+            with urllib.request.urlopen(request, timeout=120, context=ssl_context()) as response:
                 data = json.loads(response.read().decode("utf-8"))
             if data.get("code") not in (None, 200):
                 raise RuntimeError(f"API error: {json.dumps(data, ensure_ascii=False)}")
@@ -189,7 +201,7 @@ def balance_value(response: dict[str, Any]) -> float | None:
 
 def download(url: str, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    with urllib.request.urlopen(url, timeout=300) as response, path.open("wb") as output:
+    with urllib.request.urlopen(url, timeout=300, context=ssl_context()) as response, path.open("wb") as output:
         shutil.copyfileobj(response, output)
 
 
@@ -202,13 +214,25 @@ def main() -> None:
     parser.add_argument("--timeout-seconds", type=int, default=1800)
     parser.add_argument("--submit", action="store_true", help="Create a paid task. Without this flag, only validate and preview.")
     parser.add_argument("--resume-task", default="", help="Resume polling an existing task ID without uploading or creating another task.")
+    parser.add_argument(
+        "--reference-mode",
+        choices=("full-chain", "storyboard-only"),
+        default="full-chain",
+        help=(
+            "Reference upload policy. full-chain uploads storyboard, entry, and closure. "
+            "storyboard-only uploads only the composite storyboard for provider channels limited to one reference image."
+        ),
+    )
     args = parser.parse_args()
 
     run_dir = args.run_dir.expanduser().resolve()
     load_env_file(args.env_file.expanduser().resolve() if args.env_file else None)
     package = load_json(run_dir / "ugc_prompts.json")
-    if package.get("schema_version") != 2:
-        raise SystemExit("Package must use viral-storyboard-omni schema_version 2")
+    if package.get("schema_version") != 3:
+        raise SystemExit("Package must use viral-storyboard-omni schema_version 3")
+    mode = str(package.get("workflow_mode") or "")
+    if mode not in {"creative_adaptation", "faithful_replication"}:
+        raise SystemExit("Package workflow_mode is invalid")
     if package.get("model") != MODEL or package.get("aspect_ratio") != ASPECT_RATIO or package.get("duration_seconds") != 10:
         raise SystemExit("Package must target omni_flash-10s, 9:16, and exactly 10 seconds")
     variants = package.get("variants") or []
@@ -216,24 +240,31 @@ def main() -> None:
         raise SystemExit("This skill submits exactly one variant per run")
     variant = variants[0]
     reference_manifest = load_json(run_dir / str(variant.get("reference_manifest") or "reference-manifest.json"))
-    if reference_manifest.get("source_frames_submitted") is not False:
-        raise SystemExit("Reference manifest must explicitly prohibit source-frame submission")
+    if reference_manifest.get("schema_version") != 3 or reference_manifest.get("mode") != mode:
+        raise SystemExit("Reference manifest must be schema v3 and match workflow_mode")
+    expected_source = mode == "faithful_replication"
+    if reference_manifest.get("source_frames_submitted") is not expected_source:
+        raise SystemExit("Reference source-frame policy does not match workflow_mode")
     reference_items = reference_manifest.get("references") or []
     roles = [str(item.get("role") or "") for item in reference_items if isinstance(item, dict)]
-    if roles != ["storyboard", "hook", "payoff"]:
-        raise SystemExit("Reference manifest roles must be storyboard, hook, payoff")
+    if roles != ["storyboard", "entry", "closure"]:
+        raise SystemExit("Reference manifest roles must be storyboard, entry, closure")
     references = [run_dir / str(item.get("path") or "") for item in reference_items]
     if len(references) != 3:
-        raise SystemExit("Expected exactly three references: storyboard, hook, payoff")
+        raise SystemExit("Expected exactly three references: storyboard, entry, closure")
     missing = [str(path) for path in references if not path.exists()]
     if missing:
         raise SystemExit("Missing references:\n" + "\n".join(missing))
+    selected_references = references if args.reference_mode == "full-chain" else references[:1]
+    selected_roles = roles if args.reference_mode == "full-chain" else roles[:1]
 
     preview = {
         "paid_submission": bool(args.submit),
+        "workflow_mode": mode,
+        "reference_mode": args.reference_mode,
         "model": MODEL,
         "prompt": variant.get("video_prompt"),
-        "params": {"aspect_ratio": ASPECT_RATIO, "images": [str(path) for path in references]},
+        "params": {"aspect_ratio": ASPECT_RATIO, "images": [str(path) for path in selected_references]},
         "count": 1,
     }
     write_json(run_dir / "submission-preview.json", preview)
@@ -270,9 +301,9 @@ def main() -> None:
             raise SystemExit(f"Insufficient LK888 balance: {before}")
         print(f"[balance] before={before}", flush=True)
         uploads = []
-        for index, path in enumerate(references, start=1):
+        for index, path in enumerate(selected_references, start=1):
             print(f"[upload] Image {index}: {path.name}", flush=True)
-            uploads.append({"role": ("storyboard", "hook", "payoff")[index - 1], "path": str(path), "url": upload_litterbox(path)})
+            uploads.append({"role": selected_roles[index - 1], "path": str(path), "url": upload_litterbox(path)})
         payload = {
             "model": MODEL,
             "prompt": variant.get("video_prompt"),
@@ -289,6 +320,7 @@ def main() -> None:
             "model": MODEL,
             "params": payload["params"],
             "reference_chain": uploads,
+            "reference_mode": args.reference_mode,
             "prompt": payload["prompt"],
             "balance_before": before,
             "create_response": create_response,

@@ -14,5 +14,7 @@ jobs:
           python-version: "3.12"
       - name: Compile scripts
         run: python -m py_compile viral-storyboard-omni/scripts/*.py
-      - name: Run tests
+      - name: Run repository tests
         run: python -m unittest discover -s tests -v
+      - name: Run Skill integration tests
+        run: python -m unittest discover -s viral-storyboard-omni/tests -v

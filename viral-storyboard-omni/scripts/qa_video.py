@@ -9,9 +9,15 @@ from pathlib import Path
 from typing import Any
 
 
-RUBRICS = (
-    "hook", "story_completion", "payoff", "continuity", "physics",
-    "reference_leakage", "viral_readability", "originality",
+CREATIVE_RUBRICS = (
+    "entry_signal", "mechanism_delivery", "value_delivery", "continuity", "physics",
+    "reference_leakage", "silent_readability", "originality", "audio_dialogue",
+)
+
+FAITHFUL_RUBRICS = (
+    "shot_order_fidelity", "timing_rhythm_fidelity", "camera_framing_fidelity",
+    "action_blocking_fidelity", "scene_object_fidelity", "dialogue_audio_fidelity",
+    "identity_product_continuity", "unauthorized_change", "physics", "technical_cleanliness",
 )
 
 
@@ -43,14 +49,15 @@ def similarity(left: bytes, right: bytes) -> float:
     return round(max(0.0, 1.0 - difference), 4)
 
 
-def validate_visual_assessment(path: Path) -> dict[str, Any]:
+def validate_visual_assessment(path: Path, mode: str) -> dict[str, Any]:
     value = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(value, dict) or value.get("schema_version") != 2:
-        raise SystemExit("Visual assessment must be a schema_version 2 JSON object")
+    if not isinstance(value, dict) or value.get("schema_version") != 3 or value.get("mode") != mode:
+        raise SystemExit("Visual assessment must be schema v3 and match the workflow mode")
     scores = value.get("scores")
     if not isinstance(scores, dict):
         raise SystemExit("Visual assessment scores must be an object")
-    for rubric in RUBRICS:
+    rubrics = CREATIVE_RUBRICS if mode == "creative_adaptation" else FAITHFUL_RUBRICS
+    for rubric in rubrics:
         item = scores.get(rubric)
         if not isinstance(item, dict):
             raise SystemExit(f"Missing visual score: {rubric}")
@@ -59,7 +66,7 @@ def validate_visual_assessment(path: Path) -> dict[str, Any]:
             raise SystemExit(f"Visual score {rubric} must be an integer from 0 to 5")
         if not str(item.get("evidence") or "").strip():
             raise SystemExit(f"Visual score {rubric} requires evidence")
-    if value.get("pass") != all(scores[key]["score"] >= 4 for key in RUBRICS):
+    if value.get("pass") != all(scores[key]["score"] >= 4 for key in rubrics):
         raise SystemExit("Visual assessment pass must equal whether every rubric score is at least 4")
     if not value.get("pass") and not str(value.get("primary_failure") or "").strip():
         raise SystemExit("A failed visual assessment requires primary_failure")
@@ -85,6 +92,14 @@ def main() -> None:
     output_dir = args.output_dir.expanduser().resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
     run_dir = args.run_dir.expanduser().resolve() if args.run_dir else video.parent.parent
+    project_state_path = run_dir / "project-state.json"
+    if not project_state_path.exists():
+        raise SystemExit("project-state.json is required to determine QA mode")
+    project_state = json.loads(project_state_path.read_text(encoding="utf-8"))
+    mode = str(project_state.get("mode") or "")
+    if mode not in {"creative_adaptation", "faithful_replication"}:
+        raise SystemExit("project-state.json has no valid workflow mode")
+    rubrics = CREATIVE_RUBRICS if mode == "creative_adaptation" else FAITHFUL_RUBRICS
 
     probe = json.loads(str(run([
         ffprobe, "-v", "error", "-show_entries",
@@ -117,27 +132,28 @@ def main() -> None:
         ])
 
     reference_alignment: dict[str, Any] = {}
-    hook = run_dir / "images" / "hook-frame.jpg"
-    payoff = run_dir / "images" / "payoff-frame.jpg"
-    if hook.exists():
-        reference_alignment["hook_similarity_at_0_5s"] = similarity(signature(ffmpeg, hook), signature(ffmpeg, video, 0.5))
-    if payoff.exists():
-        reference_alignment["payoff_similarity_at_9_5s"] = similarity(
-            signature(ffmpeg, payoff), signature(ffmpeg, video, min(9.5, max(0.0, duration - 0.05)))
+    entry = run_dir / "images" / "entry-frame.jpg"
+    closure = run_dir / "images" / "closure-frame.jpg"
+    if entry.exists():
+        reference_alignment["entry_similarity_at_0_5s"] = similarity(signature(ffmpeg, entry), signature(ffmpeg, video, 0.5))
+    if closure.exists():
+        reference_alignment["closure_similarity_at_9_5s"] = similarity(
+            signature(ffmpeg, closure), signature(ffmpeg, video, min(9.5, max(0.0, duration - 0.05)))
         )
     temporal_signatures = [signature(ffmpeg, video, timestamp) for timestamp in timestamps]
     temporal_similarities = [
         similarity(left, right) for left, right in zip(temporal_signatures, temporal_signatures[1:])
     ]
     evidence = {
-        "schema_version": 2,
+        "schema_version": 3,
+        "mode": mode,
         "video": str(video),
         "contact_sheet": str(contact_sheet),
         "evidence_frames": [str(path) for path in sorted(evidence_dir.glob("*.jpg"))],
         "reference_alignment": reference_alignment,
         "adjacent_frame_similarity": temporal_similarities,
         "review_instructions": {
-            "rubrics": list(RUBRICS),
+            "rubrics": list(rubrics),
             "score_range": "0-5; pass requires every rubric >= 4",
             "evidence_required": True,
         },
@@ -146,9 +162,10 @@ def main() -> None:
 
     assessment = None
     if args.visual_assessment:
-        assessment = validate_visual_assessment(args.visual_assessment.expanduser().resolve())
+        assessment = validate_visual_assessment(args.visual_assessment.expanduser().resolve(), mode)
     report = {
-        "schema_version": 2,
+        "schema_version": 3,
+        "mode": mode,
         "video": str(video),
         "duration_seconds": duration,
         "video_stream": video_stream,
@@ -161,13 +178,11 @@ def main() -> None:
         "qa_evidence": str(output_dir / "qa-evidence.json"),
     }
     (output_dir / "qa.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-    project_state_path = run_dir / "project-state.json"
     if project_state_path.exists():
-        project_state = json.loads(project_state_path.read_text(encoding="utf-8"))
         project_state.update({
             "stage": "qa_passed" if report["overall_pass"] else "qa_failed" if assessment else "qa_evidence_ready",
             "accepted_take": str(video) if report["overall_pass"] else None,
-            "next_action": "complete" if report["overall_pass"] else "write visual assessment" if not assessment else "create one-variable retake plan",
+            "next_action": "complete" if report["overall_pass"] else "write visual assessment" if not assessment else "create root-cause revision plan",
         })
         project_state_path.write_text(json.dumps(project_state, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps(report, ensure_ascii=False, indent=2))

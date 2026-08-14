@@ -12,13 +12,15 @@ from typing import Any
 
 
 ROLE_TARGETS = (
-    ("hook", 0.05),
-    ("setup", 0.20),
-    ("trigger", 0.36),
-    ("escalation", 0.54),
-    ("climax", 0.74),
-    ("payoff", 0.94),
+    ("entry", 0.05),
+    ("context", 0.20),
+    ("development-a", 0.36),
+    ("development-b", 0.54),
+    ("value", 0.74),
+    ("closure", 0.94),
 )
+
+MODES = ("creative_adaptation", "faithful_replication")
 
 
 def run(command: list[str], binary: bool = False) -> str | bytes:
@@ -128,7 +130,13 @@ def select_roles(candidates: list[dict[str, Any]], window: float, min_gap: float
 
 
 def find_whisper_cli(explicit: str) -> str | None:
-    candidates = [explicit, os.environ.get("WHISPER_CPP_BIN", ""), "whisper-cli", "main"]
+    candidates = [
+        explicit,
+        os.environ.get("WHISPER_CPP_BIN", ""),
+        "whisper-cli",
+        "/opt/homebrew/bin/whisper-cli",
+        "/usr/local/bin/whisper-cli",
+    ]
     for candidate in candidates:
         if not candidate:
             continue
@@ -138,26 +146,35 @@ def find_whisper_cli(explicit: str) -> str | None:
     return None
 
 
+def find_whisper_model(explicit: str) -> str | None:
+    candidates = [explicit, os.environ.get("WHISPER_CPP_MODEL", "")]
+    cache = Path.home() / ".cache" / "whisper.cpp"
+    candidates.extend(str(cache / name) for name in (
+        "ggml-large-v3-turbo.bin", "ggml-large-v3.bin", "ggml-medium.bin",
+        "ggml-small.bin", "ggml-base.bin",
+    ))
+    candidates.extend((
+        "/opt/homebrew/share/whisper-cpp/models/ggml-base.bin",
+        "/usr/local/share/whisper-cpp/models/ggml-base.bin",
+    ))
+    for candidate in candidates:
+        if candidate and Path(candidate).expanduser().is_file():
+            return str(Path(candidate).expanduser().resolve())
+    return None
+
+
 def transcribe(
     ffmpeg: str, video: Path, output: Path, start: float, window: float,
-    mode: str, whisper_cli: str, whisper_model: str, language: str,
+    whisper_cli: str, whisper_model: str, language: str,
 ) -> dict[str, Any]:
     transcript_path = output / "transcript.json"
-    if mode == "none":
-        value = {"status": "disabled", "engine": None, "segments": [], "text": ""}
-        transcript_path.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding="utf-8")
-        return value
     cli = find_whisper_cli(whisper_cli)
-    model = whisper_model or os.environ.get("WHISPER_CPP_MODEL", "")
-    if not cli or not model or not Path(model).expanduser().exists():
-        if mode == "required":
-            raise SystemExit("whisper.cpp requires --whisper-cli/WHISPER_CPP_BIN and --whisper-model/WHISPER_CPP_MODEL")
-        value = {
-            "status": "unavailable", "engine": "whisper.cpp", "segments": [], "text": "",
-            "reason": "whisper.cpp binary or model was not configured",
-        }
-        transcript_path.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding="utf-8")
-        return value
+    model = find_whisper_model(whisper_model)
+    if not cli or not model:
+        raise SystemExit(
+            "Mandatory local Whisper ASR is unavailable. Install whisper-cli and a local ggml model, "
+            "or set WHISPER_CPP_BIN and WHISPER_CPP_MODEL. Network model downloads are not used."
+        )
     with tempfile.TemporaryDirectory(prefix="viral-omni-asr-") as temp:
         wav = Path(temp) / "audio.wav"
         prefix = Path(temp) / "transcript"
@@ -185,7 +202,7 @@ def transcribe(
             "text": str(item.get("text") or "").strip(),
         })
     value = {
-        "status": "complete", "engine": "whisper.cpp", "model": str(Path(model).expanduser()),
+        "status": "complete", "required": True, "engine": "whisper.cpp", "model": str(Path(model).expanduser()),
         "language": raw.get("result", {}).get("language") or language,
         "segments": segments, "text": " ".join(item["text"] for item in segments).strip(),
     }
@@ -194,20 +211,27 @@ def transcribe(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Analyze a reference video and build a semantic six-frame source board.")
+    parser = argparse.ArgumentParser(description="Analyze a reference video with mandatory local Whisper and build a six-frame evidence board.")
     parser.add_argument("video", type=Path)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--mode", choices=MODES, required=True)
+    parser.add_argument(
+        "--confirm-source-rights", action="store_true",
+        help="Confirm that the source may be analyzed and transformed/reproduced for this workflow.",
+    )
     parser.add_argument("--start", type=float, default=0.0)
     parser.add_argument("--window", type=float, default=10.0)
     parser.add_argument("--candidate-fps", type=float, default=3.0)
     parser.add_argument("--min-gap", type=float, default=0.65)
     parser.add_argument("--frame-width", type=int, default=360)
     parser.add_argument("--frame-height", type=int, default=640)
-    parser.add_argument("--asr", choices=("auto", "required", "none"), default="auto")
     parser.add_argument("--whisper-cli", default="")
     parser.add_argument("--whisper-model", default="")
     parser.add_argument("--language", default="auto")
     args = parser.parse_args()
+
+    if not args.confirm_source_rights:
+        raise SystemExit("Source-rights confirmation is required: add --confirm-source-rights after user confirmation")
 
     video = args.video.expanduser().resolve()
     if not video.exists():
@@ -247,24 +271,29 @@ def main() -> None:
         "-vf", "tile=3x2:padding=8:margin=8:color=white", "-frames:v", "1", str(board),
     ])
     transcript = transcribe(
-        ffmpeg, video, output, args.start, window, args.asr,
+        ffmpeg, video, output, args.start, window,
         args.whisper_cli, args.whisper_model, args.language,
     )
     manifest = {
-        "schema_version": 2,
+        "schema_version": 3,
+        "mode": args.mode,
+        "source_rights_confirmed": True,
         "source_video": str(video),
         "source_duration_seconds": round(duration, 3),
         "selected_start_seconds": args.start,
         "selected_window_seconds": round(window, 3),
-        "selection_method": "semantic position plus grayscale motion and novelty scoring",
+        "selection_method": "six representative temporal anchors plus grayscale motion and novelty scoring",
         "candidate_fps": args.candidate_fps,
         "selected_keyframes": selected,
         "source_perceptual_signatures": [item["signature"].hex() for item in candidates],
         "analysis_storyboard": str(board.relative_to(output)),
         "generation_references_created": False,
-        "source_frames_must_not_be_submitted": True,
+        "source_frames_may_be_generation_references": args.mode == "faithful_replication",
+        "source_frames_must_not_be_submitted": args.mode == "creative_adaptation",
         "transcript": "transcript.json",
         "asr_status": transcript["status"],
+        "asr_required": True,
+        "next_required_artifact": "source-segments.json",
     }
     (output / "source-analysis.json").write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"

@@ -1,4 +1,4 @@
 interface:
   display_name: "Viral Storyboard Omni"
-  short_description: "Analyze, remix, direct, render, and QA viral shorts"
-  default_prompt: "Use $viral-storyboard-omni to analyze this viral reference, create an original six-frame storyboard, render a 10-second Omni Flash video, and validate it with visual QA."
+  short_description: "Extract Viral DNA or faithfully replicate short videos"
+  default_prompt: "Use $viral-storyboard-omni for this rights-cleared reference. Ask me to choose creative adaptation or faithful replication, require local Whisper, build a six- or nine-panel storyboard, compile an Omni Flash 10-second director contract with consistency and forbidden constraints, and run mode-specific QA."
